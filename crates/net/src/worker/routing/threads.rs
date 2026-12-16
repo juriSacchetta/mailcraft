@@ -18,6 +18,20 @@ pub(in crate::worker) fn spawn(name: &str, f: impl FnOnce() + Send + 'static) ->
 /// How long a sign-in waits for the address its page ends on.
 const PASTE_WAIT: Duration = Duration::from_secs(15 * 60);
 
+/// A browser sign-in under way for an account.
+pub(in crate::worker) struct SignIn {
+    /// Whether it is still the account's sign-in: once false, its thread says and keeps nothing.
+    live: Arc<Mutex<bool>>,
+    /// Where the address its page ends on goes, for a provider with a redirect of its own.
+    paste: Option<Sender<String>>,
+}
+
+impl SignIn {
+    fn end(self) {
+        *lock(&self.live) = false;
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// On this (test) thread, [`spawn`] starts no thread.
@@ -33,24 +47,36 @@ impl Pool {
             return self.sink.emit(Event::Status { account: account.id, status: SyncStatus::NeedsPassword { error } });
         };
         let (sink, creds, id) = (self.sink.clone(), self.creds.clone(), account.id.clone());
-        // A sign-in begun again for the account replaces the one waiting, which then ends.
         let (tx, pasted) = mpsc::channel::<String>();
-        if p.redirect.is_some() {
-            self.pastes.insert(id.clone(), tx);
-        }
+        let live = Arc::new(Mutex::new(true));
+        self.end_sign_in(&id);
+        self.pastes.insert(id.clone(), SignIn { live: live.clone(), paste: p.redirect.is_some().then_some(tx) });
         let spawned = spawn("mail-sign-in", move || {
+            // The lock is held over the check and what it guards: an attempt ended in between
+            // neither says anything nor keeps a token.
+            let say = |e: Event| {
+                let live = lock(&live);
+                if *live {
+                    sink.emit(e);
+                }
+            };
             let mut open = |url: &str| -> std::result::Result<(), String> {
-                sink.emit(Event::OpenUrl { url: url.to_string() });
+                say(Event::OpenUrl { url: url.to_string() });
                 Ok(())
             };
             let mut paste = |url: &str| -> std::result::Result<String, String> {
-                sink.emit(Event::PasteSignIn { account: account.id.clone(), url: url.to_string() });
+                say(Event::PasteSignIn { account: account.id.clone(), url: url.to_string() });
                 pasted.recv_timeout(PASTE_WAIT).map_err(|e| match e {
                     mpsc::RecvTimeoutError::Timeout => "the sign-in wasn't finished in time".to_string(),
                     mpsc::RecvTimeoutError::Disconnected => "the sign-in was begun again".to_string(),
                 })
             };
-            match crate::oauth::sign_in(&p, &account.email, &mut open, &mut paste, Duration::from_secs(5 * 60)) {
+            let signed = crate::oauth::sign_in(&p, &account.email, &mut open, &mut paste, Duration::from_secs(5 * 60));
+            let live = lock(&live);
+            if !*live {
+                return;
+            }
+            match signed {
                 Ok(t) => match t.refresh {
                     Some(r) => match creds.set(&account, &r) {
                         Ok(()) => sink.emit(Event::SignedIn { account: account.id, user: t.user }),
@@ -77,10 +103,18 @@ impl Pool {
 
     /// The address a sign-in's page ended on, for the sign-in of `account` waiting for it.
     pub(super) fn pasted(&mut self, account: String, address: String) {
-        let taken = self.pastes.remove(&account).is_some_and(|tx| tx.send(address).is_ok());
+        let waiting = self.pastes.get_mut(&account).and_then(|s| s.paste.take());
+        let taken = waiting.is_some_and(|tx| tx.send(address).is_ok());
         if !taken {
             let error = "no sign-in is waiting for that address: sign in again".to_string();
             self.sink.emit(Event::Status { account, status: SyncStatus::NeedsPassword { error } });
+        }
+    }
+
+    /// The sign-in under way for `account` ends: it says nothing more and keeps no token.
+    pub(super) fn end_sign_in(&mut self, account: &str) {
+        if let Some(old) = self.pastes.remove(account) {
+            old.end();
         }
     }
 

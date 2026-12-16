@@ -363,10 +363,11 @@ impl Pool {
         }
     }
 
-    /// An account removed: its threads stopped, its index and any import into it dropped, and
-    /// everything it kept in the keychain forgotten.
+    /// An account removed: its threads stopped, any sign-in under way for it ended, its index and
+    /// any import into it dropped, and everything it kept in the keychain forgotten.
     fn remove_account(&mut self, account: &str) {
         self.forget_saves(account);
+        self.end_sign_in(account);
         self.stop(account);
         self.indexer.stop(account);
         // An import into it is thrown away, its data file with it.
