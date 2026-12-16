@@ -119,10 +119,10 @@ impl Worker {
         Ok(access)
     }
 
-    /// Before each job: an OAuth account's Graph or JMAP connection carries the current access
-    /// token, refreshed when it ran out by the wall clock (or by the account's other connection).
+    /// Before each job: an OAuth account's Graph, JMAP or EWS connection carries the current
+    /// access token, refreshed when it ran out by the wall clock (or by the account's other connection).
     pub(crate) fn fresh_token(&mut self) {
-        if self.acc.oauth.is_none() || !matches!(self.conn, Some(Conn::Graph(_) | Conn::Jmap(_))) {
+        if self.acc.oauth.is_none() || !matches!(self.conn, Some(Conn::Graph(_) | Conn::Jmap(_) | Conn::Ews(_))) {
             return;
         }
         match self.secret() {
@@ -143,6 +143,7 @@ impl Worker {
         match self.conn.as_mut() {
             Some(Conn::Graph(c)) => c.set_token(token),
             Some(Conn::Jmap(c)) => c.set_bearer(token),
+            Some(Conn::Ews(c)) => c.set_token(token),
             _ => {}
         }
     }
@@ -253,8 +254,12 @@ impl Worker {
             return Ok(());
         }
         if let Some(url) = &self.acc.ews {
-            // `autodiscover`: found the first time, then kept.
-            let url = if url == crate::ews::AUTODISCOVER {
+            // Signed in with Microsoft: Exchange Online, whose address is known (a token is never
+            // sent to the servers Autodiscover asks).
+            let url = if url == crate::ews::AUTODISCOVER && self.acc.oauth.is_some() {
+                crate::ews::EXCHANGE_ONLINE.to_string()
+            } else if url == crate::ews::AUTODISCOVER {
+                // Found the first time, then kept.
                 // One that can't be read is found again (and kept anew: it's only the address).
                 let kept: String = self.store.load_account_doc(&self.acc.id, "ews.json").unwrap_or_else(|e| {
                     log::warn!("{}: the Exchange server found before couldn't be read: {e}", self.acc.id);
@@ -279,9 +284,19 @@ impl Worker {
             } else {
                 url.clone()
             };
-            // Its other addresses and its sign-in name: a meeting may name the user by any (#144).
-            let also = self.acc.addresses().skip(1).chain([self.acc.username.as_str()]);
-            let c = crate::ews::Client::connect_as(&url, &user, &secret, &self.acc.email, self.acc.user_agent.as_deref())?.with_addresses(also);
+            // Its other addresses, its sign-in name and the one it signed in as: a meeting may
+            // name the user by any (#144).
+            let also = self.acc.addresses().skip(1).chain([self.acc.username.as_str()]).chain(self.acc.oauth_user.as_deref());
+            let agent = self.acc.user_agent.as_deref();
+            let c = if self.acc.oauth.is_some() {
+                if self.acc.oauth.as_deref() == Some("microsoft") && !crate::ews::is_exchange_online(&url) {
+                    return Err(NetError::Refused(format!("Signing in with Microsoft works with Exchange Online's server alone, not {url}")));
+                }
+                crate::ews::Client::connect_with_token(&url, &secret, &self.acc.email, agent)?
+            } else {
+                crate::ews::Client::connect_as(&url, &user, &secret, &self.acc.email, agent)?
+            };
+            let c = c.with_addresses(also);
             c.set_shared(&self.acc.shared_mailboxes);
             self.conn = Some(Conn::Ews(Box::new(c)));
             self.signed_in();

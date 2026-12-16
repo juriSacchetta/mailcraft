@@ -99,3 +99,55 @@ fn a_portable_copy_keeps_a_password_on_this_computer_when_asked() {
     assert!(matches!(s.take_jobs().as_slice(), [Job::Start { .. }]));
     assert!(s.remembered.is_empty());
 }
+
+/// Exchange Online through EWS, signing in with Microsoft: added with no password, it signs in
+/// through the browser. A sign-in whose page ends elsewhere than this computer waits for the
+/// address the user pastes, which goes to it once it reads as one.
+#[test]
+fn an_ews_account_signs_in_with_microsoft_and_a_pasted_address() {
+    let mut s = sample_session("ews-oauth");
+    s.oauth_available = vec!["microsoft".into()];
+    let add = json!({"email": "riley@contoso.example", "ews": "outlook.office365.com", "oauth": "microsoft"});
+    let id = s.run("account.add", &add).unwrap()["account"].as_str().unwrap().to_string();
+    match s.take_jobs().as_slice() {
+        [Job::SignIn { account }] => assert_eq!(
+            (account.oauth.as_deref(), account.ews.as_deref()),
+            (Some("microsoft"), Some("https://outlook.office365.com/EWS/Exchange.asmx"))
+        ),
+        other => panic!("{other:?}"),
+    }
+    let url = "https://login.example/authorize?state=s1";
+    s.apply(Event::PasteSignIn { account: id.clone(), url: url.into() });
+    assert_eq!(s.paste_sign_in, [(id.clone(), url.into())]);
+    for junk in ["", "not an address", "https://login.example/nativeclient?state=s1"] {
+        assert!(s.run("account.pasteSignIn", &json!({"account": id, "address": junk})).is_err(), "{junk}");
+    }
+    assert!(s.take_jobs().is_empty());
+    let pasted = " https://login.example/nativeclient?code=c1&state=s1\n";
+    s.run("account.pasteSignIn", &json!({"account": id, "address": pasted})).unwrap();
+    match s.take_jobs().as_slice() {
+        [Job::PastedSignIn { account, address }] => assert_eq!((account.as_str(), address.0.as_str()), (id.as_str(), pasted.trim())),
+        other => panic!("{other:?}"),
+    }
+    assert!(s.paste_sign_in.is_empty());
+}
+
+/// Two accounts asking for the address in one go each have their prompt, in turn; one asking
+/// again replaces its own, and the address pasted for one leaves the other's.
+#[test]
+fn every_account_waiting_for_its_sign_in_address_is_asked() {
+    let mut s = sample_session("paste-sign-ins");
+    let add = json!({"email": "riley@contoso.example", "ews": "outlook.office365.com", "oauth": "microsoft"});
+    s.oauth_available = vec!["microsoft".into()];
+    let id = s.run("account.add", &add).unwrap()["account"].as_str().unwrap().to_string();
+    s.apply(Event::PasteSignIn { account: "sample".into(), url: "https://login.example/a?state=1".into() });
+    s.apply(Event::PasteSignIn { account: id.clone(), url: "https://login.example/b?state=1".into() });
+    s.apply(Event::PasteSignIn { account: "sample".into(), url: "https://login.example/a?state=2".into() });
+    s.apply(Event::PasteSignIn { account: "gone".into(), url: "https://login.example/c".into() });
+    assert_eq!(
+        s.paste_sign_in,
+        [(id.clone(), "https://login.example/b?state=1".into()), ("sample".into(), "https://login.example/a?state=2".into())]
+    );
+    s.run("account.pasteSignIn", &json!({"account": id, "address": "https://login.example/nativeclient?code=c1&state=1"})).unwrap();
+    assert_eq!(s.paste_sign_in, [("sample".to_string(), "https://login.example/a?state=2".to_string())]);
+}

@@ -126,6 +126,7 @@ impl Session {
             handed: Vec::new(),
             last_handed: 0,
             open_urls: Vec::new(),
+            paste_sign_in: VecDeque::new(),
             event_account: None,
             pim: HashMap::new(),
             pim_unread: HashSet::new(),
