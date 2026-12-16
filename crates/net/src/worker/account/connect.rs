@@ -284,8 +284,9 @@ impl Worker {
             } else {
                 url.clone()
             };
-            // Its other addresses and its sign-in name: a meeting may name the user by any (#144).
-            let also = self.acc.addresses().skip(1).chain([self.acc.username.as_str()]);
+            // Its other addresses, its sign-in name and the one it signed in as: a meeting may
+            // name the user by any (#144).
+            let also = self.acc.addresses().skip(1).chain([self.acc.username.as_str()]).chain(self.acc.oauth_user.as_deref());
             let agent = self.acc.user_agent.as_deref();
             let c = if self.acc.oauth.is_some() {
                 if self.acc.oauth.as_deref() == Some("microsoft") && !crate::ews::is_exchange_online(&url) {
