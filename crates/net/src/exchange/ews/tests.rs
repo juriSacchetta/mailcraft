@@ -307,3 +307,23 @@ fn only_exchange_online_takes_a_microsoft_token() {
         assert!(!is_exchange_online(other), "{other}");
     }
 }
+
+/// The server's own Autodiscover is asked on the EWS server's own host and port, however the
+/// EWS address is written: a Microsoft token goes to the server it was checked against.
+#[test]
+fn own_autodiscover_is_on_the_same_server() {
+    let online = "https://outlook.office365.com/autodiscover/autodiscover.xml";
+    for url in [
+        EXCHANGE_ONLINE,
+        "https://outlook.office365.com",
+        "https://outlook.office365.com:443/EWS/Exchange.asmx?x=a b",
+        " https://outlook.office365.com/EWS/Exchange.asmx#a b",
+    ] {
+        let found = shared::own_autodiscover(url);
+        assert_eq!(found.as_deref(), Some(online), "{url}");
+        assert!(found.is_some_and(|f| is_exchange_online(&f)), "{url}");
+    }
+    let other = shared::own_autodiscover("https://mail.contoso.example:8443/EWS/Exchange.asmx");
+    assert_eq!(other.as_deref(), Some("https://mail.contoso.example:8443/autodiscover/autodiscover.xml"));
+    assert_eq!(shared::own_autodiscover("not a web address"), None);
+}
