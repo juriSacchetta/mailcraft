@@ -122,19 +122,42 @@ impl Pool {
 
     /// Issue #9, online: ask the user in the browser to let an Exchange Online account search its
     /// organisation's directory, a sign-in for those permissions alone; its refresh token is kept
-    /// apart from the mail's, which stays as it was whatever the answer.
+    /// apart from the mail's, which stays as it was whatever the answer. A registration whose
+    /// redirect isn't a listener here asks for the address its page ends on, as a sign-in does.
     pub(super) fn allow_directory(&mut self, account: AccountConfig) {
         let Some(p) = crate::oauth::directory_provider(&account) else {
             let error = "only an Exchange Online account signed in with Microsoft asks for this".to_string();
             return self.sink.emit(Event::DirectoryAllowed { account: account.id, error: Some(error) });
         };
         let (sink, creds, id) = (self.sink.clone(), self.creds.clone(), account.id.clone());
+        let (tx, pasted) = mpsc::channel::<String>();
+        let live = Arc::new(Mutex::new(true));
+        self.end_sign_in(&id);
+        self.pastes.insert(id.clone(), SignIn { live: live.clone(), paste: p.redirect.is_some().then_some(tx) });
         let spawned = spawn("mail-directory-consent", move || {
+            let say = |e: Event| {
+                let live = lock(&live);
+                if *live {
+                    sink.emit(e);
+                }
+            };
             let mut open = |url: &str| -> std::result::Result<(), String> {
-                sink.emit(Event::OpenUrl { url: url.to_string() });
+                say(Event::OpenUrl { url: url.to_string() });
                 Ok(())
             };
-            let error = match crate::oauth::authorize(&p, &account.email, &mut open, Duration::from_secs(5 * 60)) {
+            let mut paste = |url: &str| -> std::result::Result<String, String> {
+                say(Event::PasteSignIn { account: account.id.clone(), url: url.to_string() });
+                pasted.recv_timeout(PASTE_WAIT).map_err(|e| match e {
+                    mpsc::RecvTimeoutError::Timeout => "the sign-in wasn't finished in time".to_string(),
+                    mpsc::RecvTimeoutError::Disconnected => "the sign-in was begun again".to_string(),
+                })
+            };
+            let signed = crate::oauth::sign_in(&p, &account.email, &mut open, &mut paste, Duration::from_secs(5 * 60));
+            let live = lock(&live);
+            if !*live {
+                return;
+            }
+            let error = match signed {
                 Ok(t) => match t.refresh {
                     Some(r) => creds
                         .set_secret(&account, DIRECTORY_SECRET, &r)
@@ -147,6 +170,7 @@ impl Pool {
             sink.emit(Event::DirectoryAllowed { account: account.id, error });
         });
         if let Err(e) = spawned {
+            self.end_sign_in(&id);
             log::warn!("directory consent: {e}");
             self.sink.emit(Event::DirectoryAllowed { account: id, error: Some(format!("the permission couldn't be asked for: {e}")) });
         }
