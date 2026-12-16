@@ -53,19 +53,12 @@ pub(crate) fn printable(text: &str) -> String {
 mod commands;
 mod mcp;
 
-/// The organisation's profile on this computer (issue #245), its Microsoft registrations taken.
+/// The organisation's profile on this computer (issue #245).
 fn organisation() -> mailcraft_engine::policy::Organisation {
     let o = mailcraft_engine::policy::sources::read(None);
     for why in &o.ignored {
         errln!("organisation's profile: {why}");
     }
-    // Its Microsoft registrations, each for the accounts of its domains.
-    let apps = o.microsoft_apps().into_iter().map(|(domains, app)| mailcraft_net::oauth::OrganisationApp {
-        domains,
-        client_id: app.client_id,
-        tenant: app.tenant,
-    });
-    mailcraft_net::oauth::set_organisation_apps(apps.collect());
     o
 }
 
@@ -169,11 +162,21 @@ impl Args {
 }
 
 /// The session the commands run in, on `store` in the data folder `root`: now, and weeks from
-/// the first day chosen in the app (issue #444: `received:thisweek` as it reads there).
-fn session(store: &Store, root: &std::path::Path) -> Session {
+/// the first day chosen in the app (issue #444: `received:thisweek` as it reads there). The
+/// organisation's profile `org` (issue #245) holds in it, its Microsoft registrations among the
+/// ways to sign in.
+fn session(store: &Store, root: &std::path::Path, org: mailcraft_engine::policy::Organisation) -> Session {
+    // Its Microsoft registrations, each for the accounts of its domains.
+    let apps = org.microsoft_apps().into_iter().map(|(domains, app)| mailcraft_net::oauth::OrganisationApp {
+        domains,
+        client_id: app.client_id,
+        tenant: app.tenant,
+    });
+    mailcraft_net::oauth::set_organisation_apps(apps.collect());
     let mut s = Session::open(Some(store.clone()), clock());
     s.set_first_day(saved_first_day(root));
     s.oauth_available = mailcraft_net::oauth::available();
+    s.set_organisation(org);
     s
 }
 
@@ -390,9 +393,8 @@ fn run() -> Result<(), String> {
         outln!("{}", if made { format!("sample mailbox created in {}", root.display()) } else { "the data folder already has accounts".into() });
         return Ok(());
     }
-    let mut s = session(&store, &root);
     // The organisation's profile (issue #245): its rules for accounts hold here too.
-    s.set_organisation(organisation());
+    let mut s = session(&store, &root, organisation());
     // An account's data file the app has open can't be read here: say so, where its folders came
     // out empty (found testing issue #20).
     for a in &s.accounts {
@@ -532,11 +534,26 @@ mod tests {
         assert_eq!(saved_first_day(&root), 6);
         // The session the commands run in has them so.
         let store = open_store(&root, &root.join("files")).unwrap();
-        let s = session(&store, &root);
+        let s = session(&store, &root, Default::default());
         assert_eq!((s.clock.first_day, s.prefs.first_day), (6, 6));
         drop((s, store));
         std::fs::write(root.join("ui.json"), r#"{"prefs": {"firstDay": 9}}"#).unwrap();
         assert_eq!(saved_first_day(&root), 0, "not a weekday");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An organisation's own Microsoft registration (issue #245) is a way to sign in, so `add
+    /// --oauth microsoft` is offered where the organisation's profile gives the only one.
+    #[test]
+    fn an_organisations_microsoft_registration_is_offered() {
+        let root = std::env::temp_dir().join(format!("mailcraft-cli-org-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let profile = json!({"accounts": {"domains": ["contoso.example"], "microsoft": {"clientId": "0f1e"}}});
+        let org = mailcraft_engine::policy::Organisation::from_sources(vec![("test".into(), profile, true)]);
+        let store = open_store(&root, &root.join("files")).unwrap();
+        let s = session(&store, &root, org);
+        assert!(s.oauth_available.iter().any(|p| p == "microsoft"), "{:?}", s.oauth_available);
+        drop((s, store));
         let _ = std::fs::remove_dir_all(&root);
     }
     use mailcraft_engine::model::job::Op;
