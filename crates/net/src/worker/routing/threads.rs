@@ -103,7 +103,9 @@ impl Pool {
 
     /// The address a sign-in's page ended on, for the sign-in of `account` waiting for it.
     pub(super) fn pasted(&mut self, account: String, address: String) {
-        let waiting = self.pastes.get_mut(&account).and_then(|s| s.paste.take());
+        // A sign-in refused with Microsoft To Do's permission asks for another address, so the
+        // channel stays until the sign-in itself ends.
+        let waiting = self.pastes.get(&account).and_then(|s| s.paste.as_ref());
         let taken = waiting.is_some_and(|tx| tx.send(address).is_ok());
         if !taken {
             let error = "no sign-in is waiting for that address: sign in again".to_string();
