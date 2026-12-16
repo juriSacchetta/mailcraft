@@ -287,3 +287,23 @@ fn a_meetings_item_says_what_it_is() {
         assert_eq!(item_summary(it, MessageKey::default()).meeting, meeting, "{kind}");
     }
 }
+
+/// A Microsoft token goes to Exchange Online's EWS server alone: over HTTPS, on its own port,
+/// and never to a host that only looks like it.
+#[test]
+fn only_exchange_online_takes_a_microsoft_token() {
+    for online in [EXCHANGE_ONLINE, "https://Outlook.Office365.com/EWS/Exchange.asmx", "https://outlook.office365.com:443/ews/exchange.asmx"] {
+        assert!(is_exchange_online(online), "{online}");
+    }
+    for other in [
+        "http://outlook.office365.com/EWS/Exchange.asmx",
+        "https://outlook.office365.com:8443/EWS/Exchange.asmx",
+        "https://outlook.office365.com.contoso.example/EWS/Exchange.asmx",
+        "https://mail.contoso.example/outlook.office365.com/EWS/Exchange.asmx",
+        "https://user@mail.contoso.example/EWS/Exchange.asmx",
+        "outlook.office365.com",
+        "",
+    ] {
+        assert!(!is_exchange_online(other), "{other}");
+    }
+}

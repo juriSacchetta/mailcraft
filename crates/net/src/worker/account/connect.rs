@@ -288,6 +288,9 @@ impl Worker {
             let also = self.acc.addresses().skip(1).chain([self.acc.username.as_str()]);
             let agent = self.acc.user_agent.as_deref();
             let c = if self.acc.oauth.is_some() {
+                if self.acc.oauth.as_deref() == Some("microsoft") && !crate::ews::is_exchange_online(&url) {
+                    return Err(NetError::Refused(format!("Signing in with Microsoft works with Exchange Online's server alone, not {url}")));
+                }
                 crate::ews::Client::connect_with_token(&url, &secret, &self.acc.email, agent)?
             } else {
                 crate::ews::Client::connect_as(&url, &user, &secret, &self.acc.email, agent)?
