@@ -393,6 +393,12 @@ impl MailApp {
                 self.session.notice(tf!("The sign-in page couldn't be opened: {error}", error = e), true);
             }
         }
+        // One whose page ends elsewhere: its link shown to copy, and the address it ends on asked for.
+        if let Some((account, url)) = self.session.paste_sign_in.take() {
+            let email = self.session.account(&account).map(|a| a.config.email.clone()).unwrap_or_default();
+            let _ = self.services.open_url(&url);
+            self.ui.dialog = Some(Dialog::PasteSignIn { account, email, url, address: String::new(), error: None });
+        }
         // Files chosen in the browser's picker.
         for (purpose, name, data) in self.services.take_picked() {
             match purpose {

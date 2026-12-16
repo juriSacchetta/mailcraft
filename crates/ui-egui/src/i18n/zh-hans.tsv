@@ -2,6 +2,9 @@
 # context<TAB>English<TAB>translation; escapes \n \t \\. Placeholders like {name} stay as they are.
 # Written for MailCraft (clean room): no wording is taken from other mail clients.
 
+	When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar and paste it here.	登录结束时，浏览器会显示一个打不开的页面：从地址栏复制它的完整地址，粘贴到这里。
+	Address the sign-in ended on	登录结束时的地址
+	Sign in to {email} on this page. If your browser doesn't open it, copy the link into one that does.	在此页面上登录 {email}。如果你的浏览器打不开它，请把链接复制到另一个浏览器中。
 	  Loading folders…	  正在加载文件夹…
 	(Top level)	(顶层)
 	(no subject)	(无主题)

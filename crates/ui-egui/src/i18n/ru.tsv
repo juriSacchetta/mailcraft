@@ -2,6 +2,9 @@
 # context<TAB>English<TAB>translation; escapes \n \t \\. Placeholders like {name} stay as they are.
 # Written for MailCraft (clean room): no wording is taken from other mail clients.
 
+	When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar and paste it here.	Когда вход закончится, браузер покажет страницу, которая не открывается: скопируйте её полный адрес из адресной строки и вставьте сюда.
+	Address the sign-in ended on	Адрес, на котором закончился вход
+	Sign in to {email} on this page. If your browser doesn't open it, copy the link into one that does.	Войдите в {email} на этой странице. Если браузер её не открывает, скопируйте ссылку в другой браузер.
 	  Loading folders…	  Загрузка папок…
 	(Top level)	(Верхний уровень)
 	(no subject)	(без темы)

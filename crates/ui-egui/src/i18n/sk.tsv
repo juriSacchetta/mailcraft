@@ -2,6 +2,9 @@
 # context<TAB>English<TAB>translation; escapes \n \t \\. Placeholders like {name} stay as they are.
 # Written for MailCraft (clean room): no wording is taken from other mail clients.
 
+	When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar and paste it here.	Keď sa prihlásenie skončí, prehliadač zobrazí stránku, ktorá sa neotvorí: skopírujte celú jej adresu z panela s adresou a vložte ju sem.
+	Address the sign-in ended on	Adresa, na ktorej sa prihlásenie skončilo
+	Sign in to {email} on this page. If your browser doesn't open it, copy the link into one that does.	Prihláste sa do {email} na tejto stránke. Ak ju prehliadač neotvorí, skopírujte odkaz do iného prehliadača.
 	  Loading folders…	  Načítavajú sa priečinky…
 	(Top level)	(Najvyššia úroveň)
 	(no subject)	(bez predmetu)

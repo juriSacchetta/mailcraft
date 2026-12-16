@@ -2,6 +2,9 @@
 # context<TAB>English<TAB>translation; escapes \n \t \\. Placeholders like {name} stay as they are.
 # Written for MailCraft (clean room): no wording is taken from other mail clients.
 
+	When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar and paste it here.	サインインが終わると、ブラウザーには開けないページが表示されます。アドレス バーからそのアドレス全体をコピーして、ここに貼り付けてください。
+	Address the sign-in ended on	サインインの最後に表示されたアドレス
+	Sign in to {email} on this page. If your browser doesn't open it, copy the link into one that does.	このページで {email} にサインインしてください。ブラウザーで開けない場合は、リンクを別のブラウザーにコピーしてください。
 	  Loading folders…	  フォルダーを読み込んでいます…
 	(Top level)	(最上位)
 	(no subject)	(件名なし)

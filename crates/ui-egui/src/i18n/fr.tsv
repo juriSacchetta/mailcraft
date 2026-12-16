@@ -2,6 +2,9 @@
 # context<TAB>English<TAB>translation; escapes \n \t \\. Placeholders like {name} stay as they are.
 # Written for MailCraft (clean room): no wording is taken from other mail clients.
 
+	When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar and paste it here.	À la fin de la connexion, le navigateur affiche une page qui ne s’ouvre pas : copiez son adresse entière depuis la barre d’adresse et collez-la ici.
+	Address the sign-in ended on	Adresse où la connexion s’est terminée
+	Sign in to {email} on this page. If your browser doesn't open it, copy the link into one that does.	Connectez-vous à {email} sur cette page. Si votre navigateur ne l’ouvre pas, copiez le lien dans un autre navigateur.
 	  Loading folders…	  Chargement des dossiers…
 	(Top level)	(Niveau supérieur)
 	(no subject)	(sans objet)

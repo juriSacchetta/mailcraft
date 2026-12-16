@@ -2,6 +2,9 @@
 # context<TAB>English<TAB>translation; escapes \n \t \\. Placeholders like {name} stay as they are.
 # Written for MailCraft (clean room): no wording is taken from other mail clients.
 
+	When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar and paste it here.	Aan het eind van het aanmelden toont de browser een pagina die niet opent: kopieer het hele adres uit de adresbalk en plak het hier.
+	Address the sign-in ended on	Adres waarop het aanmelden eindigde
+	Sign in to {email} on this page. If your browser doesn't open it, copy the link into one that does.	Meld je op deze pagina aan bij {email}. Opent je browser haar niet, kopieer de link dan naar een andere browser.
 	  Loading folders…	  Mappen laden…
 	(Top level)	(Hoogste niveau)
 	(no subject)	(geen onderwerp)
