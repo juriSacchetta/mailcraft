@@ -175,9 +175,9 @@ pub(super) fn draw(ui: &mut Ui, d: &mut Dialog, s: &Session, t: &Tokens, acts: &
             title(ui, t, "Finish signing in");
             let about = tf!("Sign in to {email} on this page. If your browser doesn't open it, copy the link into one that does.", email = email);
             ui.add(egui::Label::new(RichText::new(about).color(t.dim)).wrap());
-            ui.add_space(8.0);
+            ui.add_space(crate::sizes::GAP_S);
             ui.add(egui::Label::new(RichText::new(url.as_str()).color(t.faint).small()).wrap().selectable(true));
-            ui.add_space(6.0);
+            ui.add_space(crate::sizes::GAP_S);
             ui.horizontal(|ui| {
                 if widgets::outline_button(ui, crate::icons::Icon::Link, tl!("Copy link"), t, true).clicked() {
                     ui.ctx().copy_text(url.clone());
@@ -186,7 +186,7 @@ pub(super) fn draw(ui: &mut Ui, d: &mut Dialog, s: &Session, t: &Tokens, acts: &
                     acts.push(Action::OpenUrl(url.clone()));
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(crate::sizes::GAP_M);
             let l = ui.label(RichText::new(tl!("Address the sign-in ended on")).size(crate::sizes::BODY).color(t.text));
             let r = ui.add(crate::widgets::line_edit(address).desired_width(f32::INFINITY)).labelled_by(l.id);
             // Before the focus request below, which would hide the Enter that ended input.
@@ -195,10 +195,10 @@ pub(super) fn draw(ui: &mut Ui, d: &mut Dialog, s: &Session, t: &Tokens, acts: &
                 r.request_focus();
             }
             if let Some(e) = error {
-                ui.add_space(4.0);
+                ui.add_space(crate::sizes::GAP_S);
                 field_error(ui, t, e);
             }
-            ui.add_space(4.0);
+            ui.add_space(crate::sizes::GAP_S);
             let how = tl!(
                 "When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar and paste it here."
             );
