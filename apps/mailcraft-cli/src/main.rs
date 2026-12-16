@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use mailcraft_engine::Session;
@@ -222,14 +222,95 @@ fn pick_account(s: &Session, args: &Args) -> Result<String, String> {
     }
 }
 
-/// Start the account's worker and run until `done` says so (or the timeout passes), printing
-/// progress and feeding events to the session.
-fn drive(s: &mut Session, pool: &mut Pool, timeout: Duration, mut done: impl FnMut(&Event) -> Option<Result<(), String>>) -> Result<(), String> {
-    for j in s.take_jobs() {
-        pool.submit(j);
+/// Where a command's jobs go and its events come from: the pool of workers, or a test's own.
+pub(crate) trait Workers {
+    fn submit(&mut self, job: Job);
+    fn wait(&mut self, timeout: Duration) -> Option<Event>;
+}
+
+impl Workers for Pool {
+    fn submit(&mut self, job: Job) {
+        Pool::submit(self, job);
     }
+    fn wait(&mut self, timeout: Duration) -> Option<Event> {
+        Pool::wait(self, timeout)
+    }
+}
+
+/// Where the address a sign-in ends on is read from, opened only when one is asked for.
+pub(crate) type Lines = Box<dyn FnOnce() -> Result<mpsc::Receiver<String>, String>>;
+
+/// Standard input read line by line on a thread of its own, so a command waiting for a pasted
+/// address still takes what the sign-in says and its own time still runs out.
+fn stdin_lines() -> Result<mpsc::Receiver<String>, String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("stdin".into())
+        .spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        })
+        .map_err(|e| format!("what you type couldn't be read: {e}"))?;
+    Ok(rx)
+}
+
+/// The jobs the session has asked for, given to the workers. A start among them is this
+/// command's own asking: an account that looks only when asked (issue #104) would stay offline,
+/// and the command time out. What the user chose stays as it is.
+fn submit_jobs(s: &mut Session, pool: &mut impl Workers) {
+    for j in s.take_jobs() {
+        pool.submit(match j {
+            Job::Start { account, password } => {
+                Job::Start { account: mailcraft_engine::model::AccountConfig { check_by_hand: false, ..account }, password }
+            }
+            other => other,
+        });
+    }
+}
+
+/// Run until `done` says so (or the timeout passes), printing progress and feeding events to the
+/// session.
+fn drive(s: &mut Session, pool: &mut Pool, timeout: Duration, done: impl FnMut(&Event) -> Option<Result<(), String>>) -> Result<(), String> {
+    drive_on(s, pool, Box::new(stdin_lines), timeout, done)
+}
+
+fn drive_on<W: Workers>(
+    s: &mut Session,
+    pool: &mut W,
+    lines: Lines,
+    timeout: Duration,
+    mut done: impl FnMut(&Event) -> Option<Result<(), String>>,
+) -> Result<(), String> {
+    submit_jobs(s, pool);
     let mut end = Instant::now() + timeout;
+    // The account whose sign-in waits for the address its page ends on, and where to read it.
+    let (mut awaiting, mut reader, mut lines) = (None::<String>, None::<mpsc::Receiver<String>>, Some(lines));
     while Instant::now() < end {
+        if let (Some(account), Some(rx)) = (&awaiting, &reader) {
+            match rx.try_recv() {
+                Ok(line) => {
+                    let account = account.clone();
+                    match commands::call(s, "account.pasteSignIn", &json!({"account": account, "address": line.trim()})) {
+                        Ok(_) => {
+                            awaiting = None;
+                            end = Instant::now() + timeout;
+                        }
+                        Err(e) => {
+                            errln!("{e}");
+                            ask_for_address();
+                        }
+                    }
+                    submit_jobs(s, pool);
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => return Err("no address given".into()),
+            }
+        }
         let Some(e) = pool.wait(Duration::from_millis(250)) else { continue };
         match &e {
             // The time to sign in isn't the command's.
@@ -238,8 +319,16 @@ fn drive(s: &mut Session, pool: &mut Pool, timeout: Duration, mut done: impl FnM
                 end = Instant::now() + SIGN_IN_WAIT + timeout;
             }
             Event::PasteSignIn { account, url } => {
-                paste_sign_in(s, account, url)?;
-                end = Instant::now() + timeout;
+                errln!("Sign in on this page (copy it into a browser):\n\n{url}\n");
+                errln!("When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar.");
+                if reader.is_none()
+                    && let Some(open) = lines.take()
+                {
+                    reader = Some(open()?);
+                }
+                ask_for_address();
+                awaiting = Some(account.clone());
+                end = Instant::now() + SIGN_IN_WAIT + timeout;
             }
             Event::Status { status, .. } => match status {
                 SyncStatus::Connecting => errln!("connecting…"),
@@ -255,9 +344,7 @@ fn drive(s: &mut Session, pool: &mut Pool, timeout: Duration, mut done: impl FnM
         }
         let verdict = done(&e);
         s.apply(e);
-        for j in s.take_jobs() {
-            pool.submit(j);
-        }
+        submit_jobs(s, pool);
         if let Some(v) = verdict {
             return v;
         }
@@ -268,23 +355,9 @@ fn drive(s: &mut Session, pool: &mut Pool, timeout: Duration, mut done: impl FnM
 /// How long signing in on a page may take.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(5 * 60);
 
-/// Show the sign-in page, and give the address the user pastes once it ends to the sign-in
-/// waiting for it; asked again while it doesn't read as one.
-fn paste_sign_in(s: &mut Session, account: &str, url: &str) -> Result<(), String> {
-    errln!("Sign in on this page (copy it into a browser):\n\n{url}\n");
-    errln!("When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar.");
-    loop {
-        let _ = write!(std::io::stderr(), "Paste that address here: ");
-        let _ = std::io::stderr().flush();
-        let mut line = String::new();
-        if std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            return Err("no address given".into());
-        }
-        match commands::call(s, "account.pasteSignIn", &json!({"account": account, "address": line.trim()})) {
-            Ok(_) => return Ok(()),
-            Err(e) => errln!("{e}"),
-        }
-    }
+fn ask_for_address() {
+    let _ = write!(std::io::stderr(), "Paste that address here: ");
+    let _ = std::io::stderr().flush();
 }
 
 fn start(s: &mut Session, store: &Store, account: &str) -> Result<Pool, String> {
@@ -292,20 +365,39 @@ fn start(s: &mut Session, store: &Store, account: &str) -> Result<Pool, String> 
     if !config.has_server() {
         return Err("the sample account has no server".into());
     }
+    // The CLI keeps no sign-in: an account that signs in through the browser does so each time.
+    let password = match config.oauth {
+        Some(_) => None,
+        None => Some(Secret(password(&config.email)?)),
+    };
     let mut pool = Pool::new(store.clone(), Arc::new(MemoryCredentials::default()));
-    // Session::open queued Start jobs without passwords; replace them with one that has it.
+    // Session::open queued Start jobs without passwords; replace them with this command's.
     let _ = s.take_jobs();
-    // Asked for, whatever the account is set to: one that looks only when asked (issue #104)
-    // is asked now, by the command (held back, it never signed in, and the command waited).
-    let account = mailcraft_engine::model::AccountConfig { check_by_hand: false, ..config };
-    // Signed in through the browser each time (the CLI keeps no sign-in): it starts once signed in.
-    if account.oauth.is_some() {
-        pool.submit(Job::SignIn { account });
-    } else {
-        let password = Some(Secret(password(&account.email)?));
-        pool.submit(Job::Start { account, password });
-    }
+    start_on(s, &mut pool, config, password, Box::new(stdin_lines))?;
     Ok(pool)
+}
+
+/// Start `account`'s worker, signing it in through the browser first where that's how it signs
+/// in: the worker starts only once it's signed in, and a job sent before that reaches no worker.
+fn start_on<W: Workers>(
+    s: &mut Session,
+    pool: &mut W,
+    account: mailcraft_engine::model::AccountConfig,
+    password: Option<Secret>,
+    lines: Lines,
+) -> Result<(), String> {
+    let account = mailcraft_engine::model::AccountConfig { check_by_hand: false, ..account };
+    if account.oauth.is_none() {
+        pool.submit(Job::Start { account, password });
+        return Ok(());
+    }
+    let id = account.id.clone();
+    pool.submit(Job::SignIn { account });
+    drive_on(s, pool, lines, SIGN_IN_WAIT, |e| match e {
+        Event::SignedIn { account, .. } if *account == id => Some(Ok(())),
+        Event::Status { account, status: SyncStatus::NeedsPassword { error } } if *account == id => Some(Err(format!("sign-in failed: {error}"))),
+        _ => None,
+    })
 }
 
 fn print(v: &Value) {
@@ -506,6 +598,9 @@ fn sender_warning_text(w: &serde_json::Value) -> String {
         other => format!("the sender doesn't add up ({other})."),
     }
 }
+
+#[cfg(test)]
+mod sign_in_tests;
 
 #[cfg(test)]
 mod real_meetings;
