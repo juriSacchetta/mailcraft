@@ -190,6 +190,8 @@ pub struct Pool {
     order: changes::Order,
     /// The drafts being filed on the server, shared with every worker (`changes/filing.rs`).
     filing: Arc<changes::Filing>,
+    /// The sign-ins waiting for the address their page ends on, by account ([`Job::PastedSignIn`]).
+    pastes: HashMap<String, Sender<String>>,
 }
 
 use changes::{DraftOrder, keep_draft};
@@ -248,6 +250,7 @@ impl Pool {
             compacts: compact::Compacts::default(),
             order: changes::Order::default(),
             filing,
+            pastes: HashMap::new(),
         }
     }
 

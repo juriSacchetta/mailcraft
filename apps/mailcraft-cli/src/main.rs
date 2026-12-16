@@ -80,7 +80,7 @@ struct Args {
 const SWITCHES: [&str; 6] = ["--headers", "--checked", "--help", "-h", "--version", "-V"];
 
 /// The options that take the word after them, whatever it starts with (`--body "--Riley"`).
-const OPTIONS: [&str; 22] = [
+const OPTIONS: [&str; 24] = [
     "--data",
     "--email",
     "--name",
@@ -92,6 +92,8 @@ const OPTIONS: [&str; 22] = [
     "--sign-in",
     "--smtp-sign-in",
     "--jmap",
+    "--ews",
+    "--oauth",
     "--account",
     "--timeout",
     "--folder",
@@ -223,10 +225,19 @@ fn drive(s: &mut Session, pool: &mut Pool, timeout: Duration, mut done: impl FnM
     for j in s.take_jobs() {
         pool.submit(j);
     }
-    let end = Instant::now() + timeout;
+    let mut end = Instant::now() + timeout;
     while Instant::now() < end {
         let Some(e) = pool.wait(Duration::from_millis(250)) else { continue };
         match &e {
+            // The time to sign in isn't the command's.
+            Event::OpenUrl { url } => {
+                errln!("Sign in on this page:\n{url}");
+                end = Instant::now() + SIGN_IN_WAIT + timeout;
+            }
+            Event::PasteSignIn { account, url } => {
+                paste_sign_in(s, account, url)?;
+                end = Instant::now() + timeout;
+            }
             Event::Status { status, .. } => match status {
                 SyncStatus::Connecting => errln!("connecting…"),
                 SyncStatus::Syncing { folder } => errln!("updating {}…", mailcraft_engine::model::utf7::decode(folder)),
@@ -251,20 +262,46 @@ fn drive(s: &mut Session, pool: &mut Pool, timeout: Duration, mut done: impl FnM
     Err("timed out".into())
 }
 
+/// How long signing in on a page may take.
+const SIGN_IN_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Show the sign-in page, and give the address the user pastes once it ends to the sign-in
+/// waiting for it; asked again while it doesn't read as one.
+fn paste_sign_in(s: &mut Session, account: &str, url: &str) -> Result<(), String> {
+    errln!("Sign in on this page (copy it into a browser):\n\n{url}\n");
+    errln!("When the sign-in ends, the browser shows a page that doesn't open: copy its whole address from the address bar.");
+    loop {
+        let _ = write!(std::io::stderr(), "Paste that address here: ");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        if std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            return Err("no address given".into());
+        }
+        match commands::call(s, "account.pasteSignIn", &json!({"account": account, "address": line.trim()})) {
+            Ok(_) => return Ok(()),
+            Err(e) => errln!("{e}"),
+        }
+    }
+}
+
 fn start(s: &mut Session, store: &Store, account: &str) -> Result<Pool, String> {
     let config = s.account(account).map(|a| a.config.clone()).ok_or("no such account")?;
     if !config.has_server() {
         return Err("the sample account has no server".into());
     }
-    // Signed in through the browser: there is no password to ask for.
-    let pw = if config.oauth.is_some() { None } else { Some(Secret(password(&config.email)?)) };
     let mut pool = Pool::new(store.clone(), Arc::new(MemoryCredentials::default()));
     // Session::open queued Start jobs without passwords; replace them with one that has it.
     let _ = s.take_jobs();
     // Asked for, whatever the account is set to: one that looks only when asked (issue #104)
     // is asked now, by the command (held back, it never signed in, and the command waited).
     let account = mailcraft_engine::model::AccountConfig { check_by_hand: false, ..config };
-    pool.submit(Job::Start { account, password: pw });
+    // Signed in through the browser each time (the CLI keeps no sign-in): it starts once signed in.
+    if account.oauth.is_some() {
+        pool.submit(Job::SignIn { account });
+    } else {
+        let password = Some(Secret(password(&account.email)?));
+        pool.submit(Job::Start { account, password });
+    }
     Ok(pool)
 }
 

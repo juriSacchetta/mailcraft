@@ -15,6 +15,9 @@ pub(in crate::worker) fn spawn(name: &str, f: impl FnOnce() + Send + 'static) ->
     std::thread::Builder::new().name(name.into()).spawn(f).map(drop)
 }
 
+/// How long a sign-in waits for the address its page ends on.
+const PASTE_WAIT: Duration = Duration::from_secs(15 * 60);
+
 #[cfg(test)]
 thread_local! {
     /// On this (test) thread, [`spawn`] starts no thread.
@@ -30,12 +33,24 @@ impl Pool {
             return self.sink.emit(Event::Status { account: account.id, status: SyncStatus::NeedsPassword { error } });
         };
         let (sink, creds, id) = (self.sink.clone(), self.creds.clone(), account.id.clone());
+        // A sign-in begun again for the account replaces the one waiting, which then ends.
+        let (tx, pasted) = mpsc::channel::<String>();
+        if p.redirect.is_some() {
+            self.pastes.insert(id.clone(), tx);
+        }
         let spawned = spawn("mail-sign-in", move || {
             let mut open = |url: &str| -> std::result::Result<(), String> {
                 sink.emit(Event::OpenUrl { url: url.to_string() });
                 Ok(())
             };
-            match crate::oauth::authorize(&p, &account.email, &mut open, Duration::from_secs(5 * 60)) {
+            let mut paste = |url: &str| -> std::result::Result<String, String> {
+                sink.emit(Event::PasteSignIn { account: account.id.clone(), url: url.to_string() });
+                pasted.recv_timeout(PASTE_WAIT).map_err(|e| match e {
+                    mpsc::RecvTimeoutError::Timeout => "the sign-in wasn't finished in time".to_string(),
+                    mpsc::RecvTimeoutError::Disconnected => "the sign-in was begun again".to_string(),
+                })
+            };
+            match crate::oauth::sign_in(&p, &account.email, &mut open, &mut paste, Duration::from_secs(5 * 60)) {
                 Ok(t) => match t.refresh {
                     Some(r) => match creds.set(&account, &r) {
                         Ok(()) => sink.emit(Event::SignedIn { account: account.id, user: t.user }),
@@ -53,9 +68,19 @@ impl Pool {
             }
         });
         if let Err(e) = spawned {
+            self.pastes.remove(&id);
             log::warn!("sign-in: {e}");
             let error = format!("the sign-in couldn't begin: {e}");
             self.sink.emit(Event::Status { account: id, status: SyncStatus::NeedsPassword { error } });
+        }
+    }
+
+    /// The address a sign-in's page ended on, for the sign-in of `account` waiting for it.
+    pub(super) fn pasted(&mut self, account: String, address: String) {
+        let taken = self.pastes.remove(&account).is_some_and(|tx| tx.send(address).is_ok());
+        if !taken {
+            let error = "no sign-in is waiting for that address: sign in again".to_string();
+            self.sink.emit(Event::Status { account, status: SyncStatus::NeedsPassword { error } });
         }
     }
 

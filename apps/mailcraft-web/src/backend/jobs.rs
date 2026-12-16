@@ -173,6 +173,7 @@ pub(super) async fn job(sh: &Rcs, id: &str, j: Job) {
         | Job::FindProviderServers { .. }
         | Job::CheckAccount { .. }
         | Job::SignIn { .. }
+        | Job::PastedSignIn { .. }
         | Job::ImportPst { .. }
         | Job::RereadDataFile { .. }
         | Job::InspectDataFile { .. }

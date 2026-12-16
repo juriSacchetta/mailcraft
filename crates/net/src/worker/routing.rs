@@ -40,6 +40,7 @@ impl Pool {
             Job::StopIndex { account } => self.indexer.stop(&account),
             Job::CheckUpdates => self.check_updates(),
             Job::SignIn { account } => self.sign_in(account),
+            Job::PastedSignIn { account, address } => self.pasted(account, address.0),
             Job::AllowDirectory { account } => self.allow_directory(account),
             Job::Discover { email, rules } => self.discover(email, rules),
             Job::CheckAccount { check, account, password, smtp_password } => self.check_account(check, account, password, smtp_password),

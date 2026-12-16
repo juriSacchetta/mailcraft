@@ -135,4 +135,32 @@ mod tests {
         }
         assert!(seen.join().unwrap().is_empty());
     }
+
+    /// Through the pool: the sign-in asks for the address with its page, takes the one pasted
+    /// for its account, and keeps the refresh token. An address with no sign-in waiting for it
+    /// is said to be so.
+    #[test]
+    fn the_pool_waits_for_the_pasted_address() {
+        use mailcraft_model::job::Secret;
+        use mailcraft_model::{AccountConfig, Event, Job, SyncStatus};
+
+        let (base, seen) = crate::http::tests::serve(vec![json("200 OK", r#"{"access_token":"t1","refresh_token":"r1","expires_in":3600}"#)]);
+        let p = Provider { id: "pasted-test".into(), redirect: Some(REDIRECT.into()), ..local(&format!("{base}/token")) };
+        crate::oauth::TEST_PROVIDERS.lock().unwrap().push(p);
+        let creds = std::sync::Arc::new(crate::worker::MemoryCredentials::default());
+        let mut pool = crate::worker::Pool::new(crate::fake::store("pasted-sign-in"), creds.clone());
+        let account = AccountConfig { id: "a1".into(), email: "zoe@x.example".into(), oauth: Some("pasted-test".into()), ..Default::default() };
+        pool.submit(Job::PastedSignIn { account: "a1".into(), address: Secret(format!("{REDIRECT}?code=c&state=s")) });
+        let said = crate::waiting::until(&pool, "nothing waiting", |e| matches!(e, Event::Status { .. }));
+        assert!(said.iter().any(|e| matches!(e, Event::Status { status: SyncStatus::NeedsPassword { error }, .. } if error.contains("no sign-in"))));
+        pool.submit(Job::SignIn { account: account.clone() });
+        let said = crate::waiting::until(&pool, "the page", |e| matches!(e, Event::PasteSignIn { .. }));
+        let Some(Event::PasteSignIn { account: who, url }) = said.last() else { panic!("{said:?}") };
+        assert_eq!(who, "a1");
+        let address = format!("{REDIRECT}?code=c&state={}", param(url, "state"));
+        pool.submit(Job::PastedSignIn { account: "a1".into(), address: Secret(address) });
+        crate::waiting::until(&pool, "signed in", |e| matches!(e, Event::SignedIn { .. }));
+        assert_eq!(crate::worker::Credentials::get(&*creds, &account).as_deref(), Some("r1"));
+        assert_eq!(seen.join().unwrap().len(), 1);
+    }
 }
